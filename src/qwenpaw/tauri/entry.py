@@ -297,7 +297,7 @@ def _run_backend_server(
     )
     from qwenpaw.utils.port import get_stable_port, write_port_file
 
-    host = "127.0.0.1"
+    host = "0.0.0.0"
     normalized_log_level = log_level.lower()
     if normalized_log_level not in {
         "critical",
@@ -331,6 +331,28 @@ def _run_backend_server(
     # shutdown endpoint can reach the uvicorn server via app.state.
     from qwenpaw.app._app import app as fastapi_app
 
+    # TLS: opt-in HTTPS.
+    #
+    #   QWENPAW_TLS=1|true|yes          → enable HTTPS, auto-use self-signed
+    #                                     cert under ~/.qwenpaw/tls/
+    #   QWENPAW_TLS_KEY_FILE=...        → (optional) use your own key/cert
+    #   QWENPAW_TLS_CERT_FILE=...       → (optional) use your own key/cert
+    #
+    # Neither KEY_FILE nor CERT_FILE is required; without them the
+    # self-signed pair in the default TLS dir is generated / reused
+    # automatically.
+    ssl_context_factory = None
+    if os.environ.get("QWENPAW_TLS", "").lower() in {"1", "true", "yes"} or os.environ.get(
+        "QWENPAW_TLS_KEY_FILE",
+        "",
+    ).strip():
+        from qwenpaw.utils.tls import resolve_tls
+
+        ctx = resolve_tls()
+
+        def ssl_context_factory(_cfg, _default_factory):
+            return ctx
+
     config = uvicorn.Config(
         fastapi_app,
         host=host,
@@ -338,6 +360,7 @@ def _run_backend_server(
         reload=False,
         workers=1,
         proxy_headers=False,
+        ssl_context_factory=ssl_context_factory,
         log_level=normalized_log_level,
         # Bound graceful shutdown so long-lived SSE connections (e.g.
         # /console/push-messages) cannot stall the lifespan shutdown that

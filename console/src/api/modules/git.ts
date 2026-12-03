@@ -104,6 +104,21 @@ export const gitApi = {
       { headers: projectHeaders(chatId) },
     ),
 
+  /** Ask the AI to draft a commit message from the staged diff. */
+  generateMessage: (language = "en", chatId?: string) =>
+    request<{
+      message: string;
+      source: "ai" | "fallback" | "none";
+      reason?: string;
+      files?: string[];
+      truncated?: boolean;
+    }>("/workspace/git/generate-message", {
+      method: "POST",
+      headers: projectHeaders(chatId),
+      body: JSON.stringify({ language }),
+      timeout: 120_000,
+    }),
+
   /** Revert a commit by hash (creates a new revert commit). */
   revert: (hash: string, chatId?: string) =>
     request<{ reverted: string; output: string }>("/workspace/git/revert", {

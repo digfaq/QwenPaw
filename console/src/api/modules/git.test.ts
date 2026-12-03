@@ -131,6 +131,35 @@ describe("gitApi", () => {
     );
   });
 
+  it("generateMessage posts language body with project headers", async () => {
+    const res = { message: "fix: x", source: "ai" };
+    vi.mocked(request).mockResolvedValue(res);
+    const result = await gitApi.generateMessage("zh");
+    expect(request).toHaveBeenCalledWith(
+      "/workspace/git/generate-message",
+      {
+        ...withProjectHeaders(),
+        method: "POST",
+        body: JSON.stringify({ language: "zh" }),
+        timeout: 120_000,
+      },
+    );
+    expect(result).toEqual(res);
+  });
+
+  it("generateMessage defaults to en and passes chatId", async () => {
+    await gitApi.generateMessage("en", "chat-7");
+    expect(request).toHaveBeenCalledWith(
+      "/workspace/git/generate-message",
+      {
+        method: "POST",
+        headers: { "X-Chat-Id": "chat-7" },
+        body: JSON.stringify({ language: "en" }),
+        timeout: 120_000,
+      },
+    );
+  });
+
   it("revert sends POST with commit_hash body", async () => {
     await gitApi.revert("abc123");
     expect(request).toHaveBeenCalledWith(
@@ -140,6 +169,26 @@ describe("gitApi", () => {
         body: JSON.stringify({ commit_hash: "abc123" }),
       }),
     );
+  });
+
+  it("generateMessage posts the language with an extended timeout", async () => {
+    await gitApi.generateMessage("zh");
+    expect(request).toHaveBeenCalledWith("/workspace/git/generate-message", {
+      method: "POST",
+      headers: {},
+      body: JSON.stringify({ language: "zh" }),
+      timeout: 120_000,
+    });
+  });
+
+  it("generateMessage defaults to English and forwards the chat id", async () => {
+    await gitApi.generateMessage(undefined, "chat-1");
+    expect(request).toHaveBeenCalledWith("/workspace/git/generate-message", {
+      method: "POST",
+      headers: { "X-Chat-Id": "chat-1" },
+      body: JSON.stringify({ language: "en" }),
+      timeout: 120_000,
+    });
   });
 
   it("passes the chat id for session project resolution", async () => {

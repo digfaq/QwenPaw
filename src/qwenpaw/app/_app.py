@@ -550,7 +550,9 @@ async def _application_lifespan(  # pylint: disable=too-many-statements,too-many
     # via MultiAgentManager.get_agent() lazy-loading / event wait.
     # ================================================================
 
-    startup_display = AgentStartupDisplay(read_last_api()).start()
+    _tls_enabled = os.environ.get("QWENPAW_TLS", "").lower() in {"1", "true", "yes"}
+    _api_scheme = "https" if _tls_enabled else "http"
+    startup_display = AgentStartupDisplay(read_last_api(), scheme=_api_scheme).start()
 
     async def _background_startup():  # pylint: disable=too-many-statements
         try:
@@ -831,8 +833,8 @@ async def _application_lifespan(  # pylint: disable=too-many-statements,too-many
     app.state.platform_connection = None
     if api_address is not None:
         host, port = api_address
-        host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
-        base_url = str(httpx.URL(scheme="http", host=host, port=port))
+        host = {"::": "::1"}.get(host, host)
+        base_url = str(httpx.URL(scheme=_api_scheme, host=host, port=port))
         app.state.platform_connection = PlatformRuntimeConnection(
             SECRET_DIR,
             lambda: (base_url, platform_runtime_headers()),

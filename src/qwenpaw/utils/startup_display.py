@@ -39,8 +39,11 @@ class AgentStartupDisplay:
         self,
         api_info: Optional[Tuple[str, int]] = None,
         console: Console | None = None,
+        *,
+        scheme: Optional[str] = None,
     ) -> None:
         self._api_info = api_info
+        self._scheme = scheme or "http"
         self._console = console or Console(stderr=True)
         self._live: Live | None = None
         self._progress = self._create_progress()
@@ -120,7 +123,7 @@ class AgentStartupDisplay:
         self._phase = "Ready"
         self._elapsed_seconds = elapsed_seconds
         if self._live is None:
-            print_ready_banner(self._api_info, elapsed_seconds)
+            print_ready_banner(self._api_info, elapsed_seconds, scheme=self._scheme)
         else:
             self._refresh()
 
@@ -158,6 +161,7 @@ class AgentStartupDisplay:
                 status=self._phase,
                 ready=self._phase == "Ready",
                 failed=self._failed,
+                scheme=self._scheme,
             ),
         ]
         if (
@@ -244,6 +248,7 @@ def _build_startup_panel(
     status: str,
     ready: bool,
     failed: bool = False,
+    scheme: str = "http",
 ) -> Panel:
     """Build a startup status panel shared by Live and final output."""
     status_color = "red" if failed else "green" if ready else "yellow"
@@ -259,7 +264,7 @@ def _build_startup_panel(
     )
     if api_info:
         host, port = api_info
-        url = f"http://{host}:{port}"
+        url = f"{scheme}://{host}:{port}"
         tree.add(
             f"[dim]Address:[/dim] [blue underline]{url}[/blue underline]",
         )
@@ -279,6 +284,8 @@ def _build_startup_panel(
 def print_ready_banner(
     api_info: Optional[Tuple[str, int]] = None,
     elapsed_seconds: Optional[float] = None,
+    *,
+    scheme: str = "http",
 ) -> None:
     """Print a fancy QwenPaw ready banner with rich formatting.
 
@@ -286,6 +293,7 @@ def print_ready_banner(
         api_info: Optional tuple of (host, port) for the server URL.
                  If None, displays a generic ready message.
         elapsed_seconds: Optional startup time in seconds to display.
+        scheme: "http" or "https" — defaults to "http".
 
     Example:
         >>> print_ready_banner(("127.0.0.1", 8088), 2.345)
@@ -303,6 +311,7 @@ def print_ready_banner(
         elapsed_seconds,
         status="Ready",
         ready=True,
+        scheme=scheme,
     )
 
     _safe_print(console, panel)

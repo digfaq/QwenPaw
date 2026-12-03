@@ -15,17 +15,27 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..agent_context import (
     get_agent_for_request,
     get_project_dir_for_request,
 )
 from ..utils import safe_join
+from ...exceptions import AppBaseException
 from ...utils.command_runner import run_command_async
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/workspace/git", tags=["git"])
+
+# Keep the generated message bounded so a chatty model cannot flood the
+# commit box; git itself has no hard limit but the UI does.
+_COMMIT_MSG_MAX_CHARS = 2000
+_COMMIT_DIFF_MAX_CHARS = 40_000
+# The panel holds a spinner while this runs; a stalled provider must not
+# leave the button spinning forever. Mirrors the chat-title budget style.
+_COMMIT_MSG_TIMEOUT_SECONDS = 60.0
 
 # ---------------------------------------------------------------------------
 # Defaults
@@ -281,6 +291,13 @@ class DiscardRequest(BaseModel):
 
 class RevertRequest(BaseModel):
     commit_hash: str = Field(description="Commit hash to revert")
+
+
+class GenerateMessageRequest(BaseModel):
+    language: str = Field(
+        default="en",
+        description="Preferred output language for the commit message",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -548,6 +565,229 @@ async def revert_commit(body: RevertRequest, request: Request) -> dict:
     if rc != 0:
         raise HTTPException(status_code=400, detail=err.strip() or out.strip())
     return {"reverted": body.commit_hash, "output": out.strip()}
+
+# ---------------------------------------------------------------------------
+# AI commit message
+# ---------------------------------------------------------------------------
+
+_COMMIT_MSG_PROMPT = """\
+You write git commit messages from a staged `git diff`.
+
+Rules:
+- Output ONLY the commit message. No preamble, no quotes, no code fences,
+  and no explanation of your reasoning.
+- First line: a concise subject, imperative mood, at most 72 characters,
+  no trailing period. Prefix with a conventional type when it obviously
+  fits (feat, fix, refactor, docs, test, chore, perf, style, build).
+- Then one blank line, then a short body (1-3 bullet points, each starting
+  with "- ") explaining what changed and, only when non-obvious, why.
+- Describe what the diff actually does; never invent files or behaviour.
+- Write in {language}. Keep identifiers, file paths and code snippets as-is.
+- If the diff spans unrelated changes, summarise the dominant one in the subject
+  and mention the rest briefly in the body.
+"""
+
+_NO_STAGED = "No staged changes to describe."
+
+
+def _clean_commit_message(raw: str) -> str:
+    """Strip fences / chatter a model may wrap around its answer."""
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()[1:]
+        while lines and lines[-1].strip().startswith("```"):
+            lines.pop()
+        text = "\n".join(lines).strip()
+
+    # Drop a leading "commit message:" style label.
+    lowered = text.lower()
+    for prefix in (
+        "commit message:",
+        "message:",
+        "here is the commit message",
+        "here's the commit message",
+    ):
+        if lowered.startswith(prefix):
+            text = text[len(prefix) :].lstrip(" :\n\t")
+            break
+
+    lines = [line.rstrip() for line in text.splitlines()]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines)[:_COMMIT_MSG_MAX_CHARS]
+
+
+async def _staged_diff(cwd: Path) -> str:
+    """Unified diff of the index (falls back to worktree if empty)."""
+    rc, out, err = await _git(cwd, "diff", "--cached", "--no-color")
+    if rc != 0:
+        raise HTTPException(status_code=400, detail=err.strip())
+    if out.strip():
+        return out
+    rc, out, err = await _git(cwd, "diff", "--no-color")
+    if rc != 0:
+        raise HTTPException(status_code=400, detail=err.strip())
+    return out
+
+
+def _changed_paths(diff_text: str) -> list[str]:
+    """Paths touched by a unified diff (b-side, deduped, in order)."""
+    paths: list[str] = []
+    for line in diff_text.splitlines():
+        if not line.startswith("diff --git "):
+            continue
+        parts = line.split(" ")
+        if len(parts) >= 4:
+            candidate = parts[-1]
+            if candidate.startswith("b/"):
+                candidate = candidate[2:]
+            if candidate and candidate not in paths:
+                paths.append(candidate)
+    return paths
+
+
+def _fallback_message(summary: str) -> str:
+    """Deterministic message used when no AI model is configured."""
+    if not summary:
+        return "chore: update workspace files"
+    return f"chore: update {summary}"
+
+
+async def _build_model_for(request: Request, workspace) -> tuple:
+    """Resolve the chat model for this agent.
+
+    Mirrors ``app/routers/skills_stream.py``: the factory raises
+    ``ValueError`` / ``AppBaseException`` when no provider is configured,
+    which is a non-fatal "AI unavailable" signal here.
+    """
+    from ...agents.model_factory import create_model_and_formatter_async
+
+    model, _ = await create_model_and_formatter_async(
+        agent_id=workspace.agent_id,
+    )
+    return model
+
+
+@router.post(
+    "/generate-message",
+    summary="Draft a commit message from the staged diff",
+)
+async def generate_commit_message(
+    body: GenerateMessageRequest,
+    request: Request,
+) -> dict:
+    """Return a suggested commit message for the staged changes.
+
+    The message is a draft only: the caller still edits and confirms it.
+    When no model is configured the endpoint degrades to a deterministic
+    ``chore: update <paths>`` subject instead of failing.
+    """
+    workspace = await get_agent_for_request(request)
+    cwd = await get_project_dir_for_request(request, workspace)
+
+    diff_text = await _staged_diff(cwd)
+    if not diff_text.strip():
+        return {
+            "message": "",
+            "source": "none",
+            "reason": _NO_STAGED,
+        }
+
+    paths = await run_in_threadpool(_changed_paths, diff_text)
+    language = (body.language or "en").strip() or "en"
+    language_name = {
+        "zh": "Chinese",
+        "zh-cn": "Chinese",
+        "en": "English",
+        "ru": "Russian",
+        "ja": "Japanese",
+        "vi": "Vietnamese",
+        "id": "Indonesian",
+        "pt-br": "Portuguese",
+    }.get(language.lower(), language)
+
+    truncated = len(diff_text) > _COMMIT_DIFF_MAX_CHARS
+    prompt_diff = diff_text[:_COMMIT_DIFF_MAX_CHARS]
+    if truncated:
+        prompt_diff += "\n\n[diff truncated]"
+
+    try:
+        model = await _build_model_for(request, workspace)
+    except (ValueError, AppBaseException) as exc:
+        logger.info("Commit message AI unavailable: %s", exc)
+        return {
+            "message": _fallback_message(", ".join(paths[:3])),
+            "source": "fallback",
+            "reason": "No AI model configured",
+        }
+
+    from agentscope.message import Msg, TextBlock
+
+    from ...utils.model_response import consume_model_response
+
+    file_list = "\n".join(f"- {p}" for p in paths[:50]) or "- (unknown)"
+    user_content = (
+        f"Changed files:\n{file_list}\n\n"
+        f"Staged diff:\n{prompt_diff}"
+    )
+
+    messages = [
+        Msg(
+            name="system",
+            role="system",
+            content=[
+                TextBlock(
+                    type="text",
+                    text=_COMMIT_MSG_PROMPT.format(language=language_name),
+                ),
+            ],
+        ),
+        Msg(
+            name="user",
+            role="user",
+            content=[TextBlock(type="text", text=user_content)],
+        ),
+    ]
+
+    try:
+        raw = await asyncio.wait_for(
+            consume_model_response(model, messages),
+            timeout=_COMMIT_MSG_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "Commit message generation timed out after %.0fs",
+            _COMMIT_MSG_TIMEOUT_SECONDS,
+        )
+        return {
+            "message": _fallback_message(", ".join(paths[:3])),
+            "source": "fallback",
+            "reason": "Model timed out",
+        }
+    except Exception as exc:  # noqa: BLE001 - degrade, never fail the panel
+        logger.warning("Commit message generation failed: %s", exc)
+        return {
+            "message": _fallback_message(", ".join(paths[:3])),
+            "source": "fallback",
+            "reason": str(exc),
+        }
+
+    message = await run_in_threadpool(_clean_commit_message, raw)
+    if not message:
+        return {
+            "message": _fallback_message(", ".join(paths[:3])),
+            "source": "fallback",
+            "reason": "Model returned an empty message",
+        }
+
+    return {
+        "message": message,
+        "source": "ai",
+        "files": paths,
+        "truncated": truncated,
+    }
 
 
 @router.get(

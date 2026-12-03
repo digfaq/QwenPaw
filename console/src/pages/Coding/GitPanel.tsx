@@ -31,7 +31,9 @@ import {
   FileDiff,
   RotateCcw,
   Undo2,
+  Sparkles,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { gitApi } from "../../api/modules/git";
 import type {
   GitStatus,
@@ -64,6 +66,7 @@ function StatusBadge({ status }: { status: string }) {
 // ---------------------------------------------------------------------------
 
 export default function GitPanel({ chatId }: { chatId?: string }) {
+  const { t, i18n } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [branches, setBranches] = useState<BranchInfo[]>([]);
@@ -76,6 +79,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
     diff: string;
     title?: string;
   } | null>(null);
+  const [generatingMsg, setGeneratingMsg] = useState(false);
   const [newBranchModal, setNewBranchModal] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
   const [msgApi, contextHolder] = message.useMessage();
@@ -130,12 +134,12 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
       try {
         await gitApi.checkout(branch, false, chatId);
         await refresh();
-        void msgApi.success(`Switched to ${branch}`);
+        void msgApi.success(t("files.git.switchedTo", { branch }));
       } catch (e: unknown) {
         void msgApi.error(String(e));
       }
     },
-    [chatId, refresh, msgApi],
+    [chatId, refresh, msgApi, t],
   );
 
   const handleCreateBranch = useCallback(async () => {
@@ -145,11 +149,13 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
       setNewBranchModal(false);
       setNewBranchName("");
       await refresh();
-      void msgApi.success(`Created & switched to ${newBranchName.trim()}`);
+      void msgApi.success(
+        t("files.git.createdAndSwitched", { branch: newBranchName.trim() }),
+      );
     } catch (e: unknown) {
       void msgApi.error(String(e));
     }
-  }, [chatId, newBranchName, refresh, msgApi]);
+  }, [chatId, newBranchName, refresh, msgApi, t]);
 
   // ---- Stage / unstage ------------------------------------------------------
 
@@ -181,12 +187,12 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
       try {
         await gitApi.discard([file.path], chatId);
         await refresh();
-        void msgApi.success(`Discarded changes in ${file.path}`);
+        void msgApi.success(t("files.git.discarded", { path: file.path }));
       } catch (e: unknown) {
         void msgApi.error(String(e));
       }
     },
-    [chatId, refresh, msgApi],
+    [chatId, refresh, msgApi, t],
   );
 
   // ---- Diff -----------------------------------------------------------------
@@ -205,7 +211,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
           path: file.path,
           staged: file.staged,
           diff: res.diff,
-          title: `${file.path}${file.staged ? " (staged)" : ""}`,
+          title: `${file.path}${file.staged ? t("files.git.diffStaged") : ""}`,
         });
       } catch {
         // ignore
@@ -239,24 +245,24 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
         await gitApi.revert(commit.hash, chatId);
         await refresh();
         await refreshLog();
-        void msgApi.success(`Reverted commit ${commit.hash}`);
+        void msgApi.success(t("files.git.reverted", { hash: commit.hash }));
       } catch (e: unknown) {
         void msgApi.error(String(e));
       }
     },
-    [chatId, refresh, refreshLog, msgApi],
+    [chatId, refresh, refreshLog, msgApi, t],
   );
 
   // ---- Commit ---------------------------------------------------------------
 
   const handleCommit = useCallback(async () => {
     if (!commitMsg.trim()) {
-      void msgApi.warning("Please enter a commit message");
+      void msgApi.warning(t("files.git.pleaseEnterCommitMsg"));
       return;
     }
     const hasStaged = status?.changes.some((f) => f.staged);
     if (!hasStaged) {
-      void msgApi.warning("No staged files. Stage changes before committing.");
+      void msgApi.warning(t("files.git.noStagedFiles"));
       return;
     }
     setCommitting(true);
@@ -265,22 +271,49 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
       setCommitMsg("");
       await refresh();
       await refreshLog();
-      void msgApi.success("Committed successfully");
+      void msgApi.success(t("files.git.committedSuccess"));
     } catch (e: unknown) {
       const raw = e instanceof Error ? e.message : String(e);
       if (raw.includes("nothing to commit")) {
-        void msgApi.warning("Nothing to commit");
+        void msgApi.warning(t("files.git.nothingToCommit"));
       } else if (raw.includes("nothing added to commit")) {
-        void msgApi.warning(
-          "No staged files. Stage changes before committing.",
-        );
+        void msgApi.warning(t("files.git.noStagedFiles"));
       } else {
         void msgApi.error(raw);
       }
     } finally {
       setCommitting(false);
     }
-  }, [chatId, commitMsg, status, refresh, refreshLog, msgApi]);
+  }, [chatId, commitMsg, status, refresh, refreshLog, msgApi, t]);
+
+  // ---- AI commit message ----------------------------------------------------
+
+  const handleGenerateMessage = useCallback(async () => {
+    if (generatingMsg) return;
+    const hasStaged = status?.changes.some((f) => f.staged);
+    if (!hasStaged) {
+      void msgApi.warning(t("files.git.genNeedsStaged"));
+      return;
+    }
+    setGeneratingMsg(true);
+    try {
+      const language = (i18n.language || "en").split("-")[0] || "en";
+      const res = await gitApi.generateMessage(language, chatId);
+      if (res.source === "none" || !res.message) {
+        void msgApi.warning(res.reason ?? t("files.git.genFailed"));
+        return;
+      }
+      setCommitMsg(res.message);
+      if (res.source === "fallback") {
+        void msgApi.info(t("files.git.genFallback"));
+      }
+    } catch (e: unknown) {
+      const raw = e instanceof Error ? e.message : String(e);
+      void msgApi.error(raw || t("files.git.genFailed"));
+    } finally {
+      setGeneratingMsg(false);
+    }
+  }, [chatId, generatingMsg, status, msgApi, t, i18n.language]);
 
   // ---- Render ---------------------------------------------------------------
 
@@ -318,7 +351,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                 className={styles.newBranchOption}
                 onClick={() => setNewBranchModal(true)}
               >
-                <Plus size={12} /> New branch
+                <Plus size={12} /> {t("files.git.newBranch")}
               </div>
             </>
           )}
@@ -333,7 +366,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
             ↓{status.behind}
           </Tag>
         )}
-        <Tooltip title="Refresh">
+        <Tooltip title={t("files.git.refresh")}>
           <button
             type="button"
             className={styles.iconBtn}
@@ -355,7 +388,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
             key: "changes",
             label: (
               <span>
-                Changes{" "}
+                {t("files.git.changes")}{" "}
                 {status.changes.length > 0 && (
                   <span className={styles.badge}>{status.changes.length}</span>
                 )}
@@ -367,8 +400,8 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                 {staged.length > 0 && (
                   <div className={styles.section}>
                     <div className={styles.sectionHeader}>
-                      <span>Staged ({staged.length})</span>
-                      <Tooltip title="Unstage all">
+                      <span>{t("files.git.stagedCount", { count: staged.length })}</span>
+                      <Tooltip title={t("files.git.unstageAll")}>
                         <button
                           type="button"
                           className={styles.iconBtn}
@@ -387,7 +420,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                         onStage={() => void handleUnstage(f)}
                         onDiff={() => void handleShowDiff(f)}
                         actionIcon={<Minus size={11} />}
-                        actionTip="Unstage"
+                        actionTip={t("files.git.unstage")}
                       />
                     ))}
                     {!showAllStaged && staged.length > FILE_LIMIT && (
@@ -396,7 +429,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                         className={styles.showMoreBtn}
                         onClick={() => setShowAllStaged(true)}
                       >
-                        Show all {staged.length} files…
+                        {t("files.git.showAll", { count: staged.length })}
                       </button>
                     )}
                   </div>
@@ -406,8 +439,8 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                 {unstaged.length > 0 && (
                   <div className={styles.section}>
                     <div className={styles.sectionHeader}>
-                      <span>Changes ({unstaged.length})</span>
-                      <Tooltip title="Stage all">
+                      <span>{t("files.git.changesCount", { count: unstaged.length })}</span>
+                      <Tooltip title={t("files.git.stageAll")}>
                         <button
                           type="button"
                           className={styles.iconBtn}
@@ -425,7 +458,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                         onDiff={() => void handleShowDiff(f)}
                         onDiscard={() => void handleDiscard(f)}
                         actionIcon={<Plus size={11} />}
-                        actionTip="Stage"
+                        actionTip={t("files.git.stage")}
                       />
                     ))}
                     {!showAllUnstaged && unstaged.length > FILE_LIMIT && (
@@ -434,25 +467,25 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                         className={styles.showMoreBtn}
                         onClick={() => setShowAllUnstaged(true)}
                       >
-                        Show all {unstaged.length} files…
+                        {t("files.git.showAll", { count: unstaged.length })}
                       </button>
                     )}
                   </div>
                 )}
 
                 {status.changes.length === 0 && (
-                  <p className={styles.empty}>No changes</p>
+                  <p className={styles.empty}>{t("files.git.noChanges")}</p>
                 )}
               </div>
             ),
           },
           {
             key: "log",
-            label: "History",
+            label: t("files.git.history"),
             children: (
               <div className={styles.logPane}>
                 {log.length === 0 ? (
-                  <p className={styles.empty}>No commits yet</p>
+                  <p className={styles.empty}>{t("files.git.noCommits")}</p>
                 ) : (
                   log.map((c) => (
                     <div key={c.hash} className={styles.logEntry}>
@@ -460,7 +493,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                         <span className={styles.logHash}>{c.hash}</span>
                         <span className={styles.logMsg}>{c.message}</span>
                         <div className={styles.logActions}>
-                          <Tooltip title="View diff">
+                          <Tooltip title={t("files.git.viewDiff")}>
                             <button
                               type="button"
                               className={styles.iconBtn}
@@ -470,14 +503,14 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
                             </button>
                           </Tooltip>
                           <Popconfirm
-                            title={`Revert commit "${c.message}"?`}
-                            description="This creates a new commit that undoes these changes."
+                            title={t("files.git.revertConfirmTitle", { message: c.message })}
+                            description={t("files.git.revertConfirmDesc")}
                             onConfirm={() => void handleRevert(c)}
-                            okText="Revert"
-                            cancelText="Cancel"
+                            okText={t("files.git.discard")}
+                            cancelText={t("files.git.cancel")}
                             placement="topRight"
                           >
-                            <Tooltip title="Revert this commit">
+                            <Tooltip title={t("files.git.revertThisCommit")}>
                               <button type="button" className={styles.iconBtn}>
                                 <Undo2 size={11} />
                               </button>
@@ -501,7 +534,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
       <div className={styles.commitBox}>
         <Input.TextArea
           rows={2}
-          placeholder="Commit message…"
+          placeholder={t("files.git.commitMessage")}
           value={commitMsg}
           onChange={(e) => setCommitMsg(e.target.value)}
           className={styles.commitInput}
@@ -511,16 +544,31 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
             }
           }}
         />
-        <Button
-          type="primary"
-          size="small"
-          block
-          loading={committing}
-          onClick={handleCommit}
-          icon={<GitCommit size={12} />}
-        >
-          Commit
-        </Button>
+        <div className={styles.commitActions}>
+          <Tooltip title={t("files.git.generateMessageHint")}>
+            <Button
+              size="small"
+              className={styles.generateBtn}
+              icon={<Sparkles size={12} />}
+              loading={generatingMsg}
+              onClick={() => void handleGenerateMessage()}
+            >
+              {commitMsg.trim()
+                ? t("files.git.regenerateMessage")
+                : t("files.git.generateMessage")}
+            </Button>
+          </Tooltip>
+          <Button
+            type="primary"
+            size="small"
+            className={styles.commitBtn}
+            loading={committing}
+            onClick={handleCommit}
+            icon={<GitCommit size={12} />}
+          >
+            {t("files.git.commit")}
+          </Button>
+        </div>
       </div>
 
       {/* Diff modal */}
@@ -546,7 +594,7 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
         title={
           <span>
             <GitMerge size={14} style={{ marginRight: 6 }} />
-            New branch
+            {t("files.git.newBranch")}
           </span>
         }
         onOk={handleCreateBranch}
@@ -554,11 +602,12 @@ export default function GitPanel({ chatId }: { chatId?: string }) {
           setNewBranchModal(false);
           setNewBranchName("");
         }}
-        okText="Create & Switch"
+        okText={t("files.git.createAndSwitch")}
+        cancelText={t("files.git.cancel")}
         width={360}
       >
         <Input
-          placeholder="branch-name"
+          placeholder={t("files.git.branchNamePlaceholder")}
           value={newBranchName}
           onChange={(e) => setNewBranchName(e.target.value)}
           onPressEnter={handleCreateBranch}
@@ -590,6 +639,7 @@ function FileRow({
   actionIcon,
   actionTip,
 }: FileRowProps) {
+  const { t } = useTranslation();
   const name = file.path.split("/").pop() ?? file.path;
   return (
     <div className={styles.fileRow}>
@@ -598,22 +648,22 @@ function FileRow({
         <span className={styles.fileName}>{name}</span>
       </Tooltip>
       <div className={styles.fileActions}>
-        <Tooltip title="View diff">
+        <Tooltip title={t("files.git.viewDiff")}>
           <button type="button" className={styles.iconBtn} onClick={onDiff}>
             <FileDiff size={11} />
           </button>
         </Tooltip>
         {onDiscard && (
           <Popconfirm
-            title="Discard changes?"
-            description={`Discard all changes in ${file.path}?`}
+            title={t("files.git.discardConfirmTitle")}
+            description={t("files.git.discardConfirmDesc", { path: file.path })}
             onConfirm={onDiscard}
-            okText="Discard"
-            cancelText="Cancel"
+            okText={t("files.git.discard")}
+            cancelText={t("files.git.cancel")}
             okButtonProps={{ danger: true }}
             placement="topRight"
           >
-            <Tooltip title="Discard changes">
+            <Tooltip title={t("files.git.discard")}>
               <button type="button" className={styles.iconBtn}>
                 <RotateCcw size={11} />
               </button>
@@ -635,8 +685,9 @@ function FileRow({
 // ---------------------------------------------------------------------------
 
 function UnifiedDiffView({ diff }: { diff: string }) {
+  const { t } = useTranslation();
   if (!diff.trim()) {
-    return <div className={styles.diffEmpty}>No diff available.</div>;
+    return <div className={styles.diffEmpty}>{t("files.git.noDiffAvailable")}</div>;
   }
   const lines = diff.split("\n");
   return (

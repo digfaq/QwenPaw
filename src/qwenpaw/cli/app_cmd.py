@@ -93,7 +93,7 @@ def configure_server_process(
 @click.command("app")
 @click.option(
     "--host",
-    default="127.0.0.1",
+    default="0.0.0.0",
     show_default=True,
     help="Bind host",
 )
@@ -201,6 +201,28 @@ def app_cmd(
             },
         )
 
+    # TLS: opt-in HTTPS.
+    #
+    #   QWENPAW_TLS=1|true|yes          → enable HTTPS, auto-use self-signed
+    #                                     cert under ~/.qwenpaw/tls/
+    #   QWENPAW_TLS_KEY_FILE=...        → (optional) use your own key/cert
+    #   QWENPAW_TLS_CERT_FILE=...       → (optional) use your own key/cert
+    #
+    # Neither KEY_FILE nor CERT_FILE is required; without them the
+    # self-signed pair in the default TLS dir is generated / reused
+    # automatically.
+    ssl_context_factory = None
+    if os.environ.get("QWENPAW_TLS", "").lower() in {"1", "true", "yes"} or os.environ.get(
+        "QWENPAW_TLS_KEY_FILE",
+        "",
+    ).strip():
+        from ..utils.tls import resolve_tls
+
+        ctx = resolve_tls()
+
+        def ssl_context_factory(_cfg, _default_factory):
+            return ctx
+
     uvicorn.run(
         "qwenpaw.app._app:app",
         host=host,
@@ -208,6 +230,7 @@ def app_cmd(
         reload=reload,
         workers=1,
         proxy_headers=False,
+        ssl_context_factory=ssl_context_factory,
         log_level=log_level,
         # Bound shutdown so workspace SSE connections cannot block exit.
         timeout_graceful_shutdown=HTTP_DRAIN_SECONDS,

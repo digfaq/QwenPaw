@@ -188,6 +188,27 @@
   resize: none;
 }
 
+.commitActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.generateBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+
+  :global(.anticon) {
+    color: var(--app-accent-text);
+  }
+}
+
+.commitBtn {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
 // ---- Log -----------------------------------------------------------------
 .logPane {
   padding: 4px 0;

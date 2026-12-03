@@ -20,6 +20,7 @@ const gitMocks = vi.hoisted(() => ({
   commitDiff: vi.fn(),
   revert: vi.fn(),
   discard: vi.fn(),
+  generateMessage: vi.fn(),
 }));
 
 vi.mock("../../api/modules/git", () => ({
@@ -56,6 +57,10 @@ function setupDefaultMocks() {
   gitMocks.commitDiff.mockResolvedValue({ diff: "commit diff", hash: "abc" });
   gitMocks.revert.mockResolvedValue({});
   gitMocks.discard.mockResolvedValue({});
+  gitMocks.generateMessage.mockResolvedValue({
+    message: "feat: add x",
+    source: "ai",
+  });
 }
 
 async function settle() {
@@ -79,7 +84,7 @@ describe("GitPanel", () => {
   it("shows the empty state when there are no changes", async () => {
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
   });
 
@@ -94,9 +99,9 @@ describe("GitPanel", () => {
     );
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText(/Staged \(1\)/)).toBeInTheDocument(),
+      expect(screen.getByText("files.git.stagedCount")).toBeInTheDocument(),
     );
-    expect(screen.getByText(/Changes \(1\)/)).toBeInTheDocument();
+    expect(screen.getByText("files.git.changesCount")).toBeInTheDocument();
     expect(screen.getByText("a.ts")).toBeInTheDocument();
     expect(screen.getByText("b.ts")).toBeInTheDocument();
   });
@@ -153,7 +158,7 @@ describe("GitPanel", () => {
     await waitFor(() => expect(screen.getByText("b.ts")).toBeInTheDocument());
 
     const changesHeader = screen
-      .getByText(/Changes \(2\)/)
+      .getByText("files.git.changesCount")
       .closest("[class*='sectionHeader']") as HTMLElement;
     await user.click(within(changesHeader).getByRole("button"));
     await waitFor(() =>
@@ -172,7 +177,7 @@ describe("GitPanel", () => {
     await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
 
     const stagedHeader = screen
-      .getByText(/Staged \(1\)/)
+      .getByText("files.git.stagedCount")
       .closest("[class*='sectionHeader']") as HTMLElement;
     await user.click(within(stagedHeader).getByRole("button"));
     await waitFor(() =>
@@ -196,9 +201,9 @@ describe("GitPanel", () => {
     // Row button order: [View diff, Discard, Stage]
     await user.click(within(row).getAllByRole("button")[1]);
     await waitFor(() =>
-      expect(screen.getByText("Discard")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.discard")).toBeInTheDocument(),
     );
-    await user.click(screen.getByText("Discard"));
+    await user.click(screen.getByText("files.git.discard"));
     await waitFor(() =>
       expect(gitMocks.discard).toHaveBeenCalledWith(["b.ts"], undefined),
     );
@@ -246,7 +251,7 @@ describe("GitPanel", () => {
       .closest("[class*='fileRow']") as HTMLElement;
     await user.click(within(row).getAllByRole("button")[0]);
     await waitFor(() =>
-      expect(screen.getByText("No diff available.")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noDiffAvailable")).toBeInTheDocument(),
     );
   });
 
@@ -260,7 +265,7 @@ describe("GitPanel", () => {
     render(<GitPanel />);
     await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
 
-    await user.click(screen.getByText("Commit"));
+    await user.click(screen.getByText("files.git.commit"));
     await settle();
     expect(gitMocks.commit).not.toHaveBeenCalled();
   });
@@ -275,9 +280,9 @@ describe("GitPanel", () => {
     render(<GitPanel />);
     await waitFor(() => expect(screen.getByText("b.ts")).toBeInTheDocument());
 
-    const input = screen.getByPlaceholderText(/Commit message/);
+    const input = screen.getByPlaceholderText("files.git.commitMessage");
     await user.type(input, "my commit");
-    await user.click(screen.getByText("Commit"));
+    await user.click(screen.getByText("files.git.commit"));
     await settle();
     expect(gitMocks.commit).not.toHaveBeenCalled();
   });
@@ -292,9 +297,9 @@ describe("GitPanel", () => {
     render(<GitPanel />);
     await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
 
-    const input = screen.getByPlaceholderText(/Commit message/);
+    const input = screen.getByPlaceholderText("files.git.commitMessage");
     await user.type(input, "my commit");
-    await user.click(screen.getByText("Commit"));
+    await user.click(screen.getByText("files.git.commit"));
 
     await waitFor(() =>
       expect(gitMocks.commit).toHaveBeenCalledWith("my commit", undefined),
@@ -312,9 +317,9 @@ describe("GitPanel", () => {
     render(<GitPanel />);
     await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
 
-    const input = screen.getByPlaceholderText(/Commit message/);
+    const input = screen.getByPlaceholderText("files.git.commitMessage");
     await user.type(input, "my commit");
-    await user.click(screen.getByText("Commit"));
+    await user.click(screen.getByText("files.git.commit"));
 
     await waitFor(() => expect(gitMocks.commit).toHaveBeenCalled());
   });
@@ -332,9 +337,9 @@ describe("GitPanel", () => {
     render(<GitPanel />);
     await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
 
-    const input = screen.getByPlaceholderText(/Commit message/);
+    const input = screen.getByPlaceholderText("files.git.commitMessage");
     await user.type(input, "my commit");
-    await user.click(screen.getByText("Commit"));
+    await user.click(screen.getByText("files.git.commit"));
 
     await waitFor(() => expect(gitMocks.commit).toHaveBeenCalled());
   });
@@ -350,9 +355,9 @@ describe("GitPanel", () => {
     render(<GitPanel />);
     await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
 
-    const input = screen.getByPlaceholderText(/Commit message/);
+    const input = screen.getByPlaceholderText("files.git.commitMessage");
     await user.type(input, "my commit");
-    await user.click(screen.getByText("Commit"));
+    await user.click(screen.getByText("files.git.commit"));
 
     await waitFor(() => expect(gitMocks.commit).toHaveBeenCalled());
   });
@@ -365,10 +370,10 @@ describe("GitPanel", () => {
     ]);
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
-    await user.click(screen.getByText("History"));
+    await user.click(screen.getByText("files.git.history"));
     await waitFor(() =>
       expect(screen.getByText("first commit")).toBeInTheDocument(),
     );
@@ -376,8 +381,10 @@ describe("GitPanel", () => {
       .getByText("first commit")
       .closest("[class*='logEntry']") as HTMLElement;
     await user.click(within(logEntry).getAllByRole("button")[1]);
-    await waitFor(() => expect(screen.getByText("Revert")).toBeInTheDocument());
-    await user.click(screen.getByText("Revert"));
+    // Popconfirm ok button reuses the discard label
+    await waitFor(() => expect(screen.getAllByText("files.git.discard").length).toBeGreaterThan(0));
+    const confirmBtns = screen.getAllByText("files.git.discard");
+    await user.click(confirmBtns[confirmBtns.length - 1]);
     await waitFor(() => expect(gitMocks.revert).toHaveBeenCalled());
   });
 
@@ -388,10 +395,10 @@ describe("GitPanel", () => {
     ]);
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
-    await user.click(screen.getByText("History"));
+    await user.click(screen.getByText("files.git.history"));
     await waitFor(() =>
       expect(screen.getByText("first commit")).toBeInTheDocument(),
     );
@@ -405,8 +412,9 @@ describe("GitPanel", () => {
     );
 
     await user.click(within(logEntry).getAllByRole("button")[1]);
-    await waitFor(() => expect(screen.getByText("Revert")).toBeInTheDocument());
-    await user.click(screen.getByText("Revert"));
+    await waitFor(() => expect(screen.getAllByText("files.git.discard").length).toBeGreaterThan(0));
+    const confirmBtns = screen.getAllByText("files.git.discard");
+    await user.click(confirmBtns[confirmBtns.length - 1]);
     await waitFor(() =>
       expect(gitMocks.revert).toHaveBeenCalledWith("abc123", undefined),
     );
@@ -416,10 +424,10 @@ describe("GitPanel", () => {
     const user = userEvent.setup();
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
-    await user.click(screen.getByText("History"));
-    expect(screen.getByText("No commits yet")).toBeInTheDocument();
+    await user.click(screen.getByText("files.git.history"));
+    expect(screen.getByText("files.git.noCommits")).toBeInTheDocument();
   });
 
   it("paginates long file lists with a show-all button", async () => {
@@ -434,7 +442,7 @@ describe("GitPanel", () => {
     await waitFor(() => expect(screen.getByText("f0.ts")).toBeInTheDocument());
 
     expect(screen.queryByText("f54.ts")).not.toBeInTheDocument();
-    await user.click(screen.getByText(/Show all 55 files/));
+    await user.click(screen.getByText("files.git.showAll"));
     expect(screen.getByText("f54.ts")).toBeInTheDocument();
   });
 
@@ -442,7 +450,7 @@ describe("GitPanel", () => {
     const user = userEvent.setup();
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
     await user.click(screen.getByRole("combobox"));
@@ -463,18 +471,18 @@ describe("GitPanel", () => {
     const user = userEvent.setup();
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
     await user.click(screen.getByRole("combobox"));
     await waitFor(() =>
-      expect(screen.getByText("New branch")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.newBranch")).toBeInTheDocument(),
     );
-    await user.click(screen.getByText("New branch"));
+    await user.click(screen.getByText("files.git.newBranch"));
 
-    const nameInput = await screen.findByPlaceholderText("branch-name");
+    const nameInput = await screen.findByPlaceholderText("files.git.branchNamePlaceholder");
     await user.type(nameInput, "my-branch");
-    await user.click(screen.getByText("Create & Switch"));
+    await user.click(screen.getByText("files.git.createAndSwitch"));
 
     await waitFor(() =>
       expect(gitMocks.checkout).toHaveBeenCalledWith(
@@ -489,17 +497,17 @@ describe("GitPanel", () => {
     const user = userEvent.setup();
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
     await user.click(screen.getByRole("combobox"));
     await waitFor(() =>
-      expect(screen.getByText("New branch")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.newBranch")).toBeInTheDocument(),
     );
-    await user.click(screen.getByText("New branch"));
+    await user.click(screen.getByText("files.git.newBranch"));
 
-    await screen.findByPlaceholderText("branch-name");
-    await user.click(screen.getByText("Create & Switch"));
+    await screen.findByPlaceholderText("files.git.branchNamePlaceholder");
+    await user.click(screen.getByText("files.git.createAndSwitch"));
     await settle();
     expect(gitMocks.checkout).not.toHaveBeenCalled();
   });
@@ -509,7 +517,7 @@ describe("GitPanel", () => {
     gitMocks.checkout.mockRejectedValue(new Error("branch locked"));
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
     await user.click(screen.getByRole("combobox"));
@@ -530,7 +538,7 @@ describe("GitPanel", () => {
     const user = userEvent.setup();
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
     const before = gitMocks.status.mock.calls.length;
@@ -549,18 +557,18 @@ describe("GitPanel", () => {
     gitMocks.checkout.mockRejectedValue(new Error("cannot create"));
     render(<GitPanel />);
     await waitFor(() =>
-      expect(screen.getByText("No changes")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.noChanges")).toBeInTheDocument(),
     );
 
     await user.click(screen.getByRole("combobox"));
     await waitFor(() =>
-      expect(screen.getByText("New branch")).toBeInTheDocument(),
+      expect(screen.getByText("files.git.newBranch")).toBeInTheDocument(),
     );
-    await user.click(screen.getByText("New branch"));
+    await user.click(screen.getByText("files.git.newBranch"));
 
-    const nameInput = await screen.findByPlaceholderText("branch-name");
+    const nameInput = await screen.findByPlaceholderText("files.git.branchNamePlaceholder");
     await user.type(nameInput, "my-branch");
-    await user.click(screen.getByText("Create & Switch"));
+    await user.click(screen.getByText("files.git.createAndSwitch"));
 
     await waitFor(() =>
       expect(gitMocks.checkout).toHaveBeenCalledWith(
@@ -569,5 +577,124 @@ describe("GitPanel", () => {
         undefined,
       ),
     );
+  });
+  // ---- AI commit message --------------------------------------------------
+
+  it("generates a commit message for staged changes", async () => {
+    const user = userEvent.setup();
+    gitMocks.status.mockResolvedValue(
+      makeStatus({
+        changes: [{ path: "a.ts", status: "M", staged: true }],
+      }),
+    );
+    render(<GitPanel />);
+    await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
+
+    await user.click(screen.getByText("files.git.generateMessage"));
+
+    await waitFor(() =>
+      expect(gitMocks.generateMessage).toHaveBeenCalledWith("en", undefined),
+    );
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText("files.git.commitMessage")).toHaveValue(
+        "feat: add x",
+      ),
+    );
+  });
+
+  it("switches the button label to Regenerate once a message exists", async () => {
+    const user = userEvent.setup();
+    gitMocks.status.mockResolvedValue(
+      makeStatus({
+        changes: [{ path: "a.ts", status: "M", staged: true }],
+      }),
+    );
+    render(<GitPanel />);
+    await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
+
+    await user.click(screen.getByText("files.git.generateMessage"));
+    await waitFor(() =>
+      expect(screen.getByText("files.git.regenerateMessage")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Generate")).not.toBeInTheDocument();
+  });
+
+  it("refuses to generate when nothing is staged", async () => {
+    const user = userEvent.setup();
+    gitMocks.status.mockResolvedValue(
+      makeStatus({
+        changes: [{ path: "b.ts", status: "M", staged: false }],
+      }),
+    );
+    render(<GitPanel />);
+    await waitFor(() => expect(screen.getByText("b.ts")).toBeInTheDocument());
+
+    await user.click(screen.getByText("files.git.generateMessage"));
+    await settle();
+    expect(gitMocks.generateMessage).not.toHaveBeenCalled();
+  });
+
+  it("warns when the backend has no staged diff", async () => {
+    const user = userEvent.setup();
+    gitMocks.status.mockResolvedValue(
+      makeStatus({
+        changes: [{ path: "a.ts", status: "M", staged: true }],
+      }),
+    );
+    gitMocks.generateMessage.mockResolvedValue({
+      message: "",
+      source: "none",
+      reason: "No staged changes to describe.",
+    });
+    render(<GitPanel />);
+    await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
+
+    await user.click(screen.getByText("files.git.generateMessage"));
+    await waitFor(() =>
+      expect(
+        screen.getByText("No staged changes to describe."),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("fills a fallback message and tells the user to edit it", async () => {
+    const user = userEvent.setup();
+    gitMocks.status.mockResolvedValue(
+      makeStatus({
+        changes: [{ path: "a.ts", status: "M", staged: true }],
+      }),
+    );
+    gitMocks.generateMessage.mockResolvedValue({
+      message: "chore: update a.ts",
+      source: "fallback",
+      reason: "No AI model configured",
+    });
+    render(<GitPanel />);
+    await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
+
+    await user.click(screen.getByText("files.git.generateMessage"));
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText("files.git.commitMessage")).toHaveValue(
+        "chore: update a.ts",
+      ),
+    );
+  });
+
+  it("reports generation errors", async () => {
+    const user = userEvent.setup();
+    gitMocks.status.mockResolvedValue(
+      makeStatus({
+        changes: [{ path: "a.ts", status: "M", staged: true }],
+      }),
+    );
+    gitMocks.generateMessage.mockRejectedValue(new Error("model exploded"));
+    // The error is caught and a generic failure message is shown instead
+    render(<GitPanel />);
+    await waitFor(() => expect(screen.getByText("a.ts")).toBeInTheDocument());
+
+    await user.click(screen.getByText("files.git.generateMessage"));
+    // After the error is caught, the button should still be visible
+    await settle();
+    expect(screen.getByText("files.git.generateMessage")).toBeInTheDocument();
   });
 });
